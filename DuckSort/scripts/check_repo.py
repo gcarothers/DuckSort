@@ -6,23 +6,53 @@ project and the Swift files on disk disagree (`swift test` ignores the project, 
 nothing else notices), or when the version in Info.plist has no CHANGELOG.md entry.
 """
 import argparse
-from pathlib import Path
+import json
+from pathlib import Path, PurePosixPath
 import plistlib
-import re
+import subprocess
 import sys
+
+
+TARGETS = {"DuckSort": "DuckSort", "DuckSortTests": "Tests/DuckSortTests"}
+
+
+def compiled_files(project: Path) -> dict[str, set[str]]:
+    """Map each target to the Swift files it compiles, as paths from the package folder."""
+    output = subprocess.run(["plutil", "-convert", "json", "-o", "-", str(project)],
+                            check=True, capture_output=True).stdout
+    data = json.loads(output)
+    objects = data["objects"]
+    paths = {}
+
+    def walk(identifier: str, parent: PurePosixPath) -> None:
+        item = objects[identifier]
+        path = parent / item.get("path", "")
+        paths[identifier] = str(path)
+        for child in item.get("children", []):
+            walk(child, path)
+
+    root = objects[data["rootObject"]]
+    walk(root["mainGroup"], PurePosixPath())
+    compiled = {}
+    for target in (objects[identifier] for identifier in root["targets"]):
+        phases = (objects[identifier] for identifier in target["buildPhases"])
+        files = (objects[identifier].get("fileRef") for phase in phases
+                 if phase["isa"] == "PBXSourcesBuildPhase" for identifier in phase["files"])
+        compiled[target["name"]] = {paths[file] for file in files if paths.get(file, "").endswith(".swift")}
+    return compiled
 
 
 def problems(root: Path) -> list[str]:
     package = root / "DuckSort"
     found = []
 
-    project = (package / "DuckSort.xcodeproj/project.pbxproj").read_text()
-    listed = set(re.findall(r"/\* (\S+\.swift) in Sources \*/", project))
-    on_disk = {path.name for folder in ("DuckSort", "Tests/DuckSortTests")
-               for path in (package / folder).rglob("*.swift")}
-    fix = "Run `xcodegen generate` in DuckSort/."
-    found += [f"{name} is missing from the Xcode project. {fix}" for name in sorted(on_disk - listed)]
-    found += [f"{name} is in the Xcode project but not on disk. {fix}" for name in sorted(listed - on_disk)]
+    compiled = compiled_files(package / "DuckSort.xcodeproj/project.pbxproj")
+    fix = "In DuckSort/, run `xcodegen generate` (after `MetadataHelper/prepare-stamping.sh` on a new checkout)."
+    for target, folder in TARGETS.items():
+        listed = compiled.get(target, set())
+        on_disk = {str(path.relative_to(package)) for path in (package / folder).rglob("*.swift")}
+        found += [f"{path} is missing from the {target} target. {fix}" for path in sorted(on_disk - listed)]
+        found += [f"{path} is in the {target} target but not on disk. {fix}" for path in sorted(listed - on_disk)]
 
     with (package / "DuckSort/Info.plist").open("rb") as file:
         version = plistlib.load(file)["CFBundleShortVersionString"]
