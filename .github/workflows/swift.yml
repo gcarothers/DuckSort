@@ -1,5 +1,5 @@
-# This workflow will build a Swift project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-swift
+# Build and test DuckSort on GitHub Actions.
+# Uses `macos-26-intel` to avoid GitHub's hosted macOS arm64 runner queue timeouts.
 
 name: Swift
 
@@ -15,17 +15,23 @@ concurrency:
 
 jobs:
   build:
-
-    runs-on: macos-latest
+    runs-on: macos-26-intel
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
+
+    - name: Cache embedded metadata runtime
+      id: cache-stamping
+      uses: actions/cache@v6
+      with:
+        path: DuckSort/.build/StampRuntime
+        key: ${{ runner.os }}-${{ runner.arch }}-stamping-${{ hashFiles('DuckSort/MetadataHelper/prepare-stamping.sh') }}
+
     - name: Prepare embedded metadata tools
+      if: steps.cache-stamping.outputs.cache-hit != 'true'
       working-directory: DuckSort
       run: MetadataHelper/prepare-stamping.sh
-    - name: Build
-      working-directory: DuckSort
-      run: swift build -v
-    - name: Run tests
+
+    - name: Build and run tests
       working-directory: DuckSort
       run: swift test -v
