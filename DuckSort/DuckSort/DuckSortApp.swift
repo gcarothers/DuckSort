@@ -32,6 +32,18 @@ struct DuckSortApp: App {
     @FocusedObject private var library: PhotoLibraryViewModel?
 
     init() {
+        let requiredOS = OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+        if !ProcessInfo.processInfo.isOperatingSystemAtLeast(requiredOS) {
+            NSApplication.shared.setActivationPolicy(.regular)
+            NSApplication.shared.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "macOS 27 Required"
+            alert.informativeText = "DuckSort requires macOS 27.0 or later."
+            alert.addButton(withTitle: "Quit")
+            alert.runModal()
+            exit(1)
+        }
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
         NSWindow.allowsAutomaticWindowTabbing = false

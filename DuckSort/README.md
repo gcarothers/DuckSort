@@ -43,8 +43,8 @@ DuckSort matches the flat, dark professional aesthetic of modern photo editors l
 
 ## 🛠 Requirements
 
-- **Operating System**: macOS 14.0 (Sonoma) or newer.
-- **Developer Tools**: Xcode 16+ / Swift 6 (Swift Package Manager).
+- **Operating System**: macOS 27.0 or newer.
+- **Developer Tools**: Xcode 27+ / Swift 6 (Swift Package Manager).
 
 ---
 

@@ -21,7 +21,7 @@ If you'd like to build the project from source:
 * **Terminal**: Run `swift run` in the root project directory.
 
 ## 🛠️ Requirements
-* **macOS 14.0 (Sonoma)** or newer.
+* **macOS 27.0** or newer.
 
 ---
 
