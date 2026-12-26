@@ -23,7 +23,9 @@ xcuserdata/
 *.xcuserstate
 
 # Local temporary/scratch files
-/.claude/
+/.claude/*
+!/.claude/skills/
 Ai.txt
 *.log
+__pycache__/
 
