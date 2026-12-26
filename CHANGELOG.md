@@ -368,6 +368,20 @@ Major responsiveness, zooming, and Fujifilm (`X-H2S`, `X-T5`, `X100VI`) performa
 
 ---
 
+## [v2.2.5] — 2026-12-26
+
+Code-review hardening and polish release on top of `v2.2.4` — strengthening RAW preview bounds safety, external disk-edit cache invalidation, zoomed viewer interactions, background decode cancellation, and SQLite write-through coverage.
+
+### 🛡️ Hardening & Fixes
+
+- **Crash-Proof Malformed RAW Bounds:** Added overflow-safe 64-bit box bounds checks for Canon `.CR3` (`largesize`) and strict full-length embedded JPEG verification across `.RAF`, `.CR3`, and TIFF RAW previews so corrupt or truncated files fall back safely without crashing.
+- **Instant Peek + External Disk-Change Refresh:** Kept 0 ms Frame-0 `peek` rendering while verifying file timestamps in the background so photos edited or deleted outside DuckSort immediately refresh in the viewer and grid.
+- **Viewer Zoom & Menu Polish:** Preserved `Control + Click` context menus while zoomed in, balanced cursor hand-icon push/pop across teardown and double-clicks, paused viewer mouse/scroll capture when overlays or sheets are open, and used true sensor pixel dimensions for double-click `1:1` zoom.
+- **True In-Flight Decode Cancellation:** Cancelling rapid-scrub frames or neighbor preloads now immediately aborts detached high-res background decodes, and format toggles (`RAW | HIF/JPEG`) no longer inherit the rapid-scrub settle delay.
+- **Complete SQLite Cache Sync & Green CI:** Added SQLite write-through updates for captions, Undo/Redo, Clear Tags, and Clear (`0`) with microsecond timestamp precision, plus macOS 26/27 GitHub Actions compatibility (**272 tests across 42 suites**).
+
+---
+
 ### How to Upgrade
 
 1. Open **DuckSort → Check for Updates…** (or **Settings → Updates → Check for Updates**), or download directly from [GitHub Releases](https://github.com/Duckwithkeys/DuckSort/releases).
