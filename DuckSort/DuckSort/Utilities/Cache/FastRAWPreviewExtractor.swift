@@ -201,7 +201,7 @@ enum FastRAWPreviewExtractor {
 
         let targetLength = maxSliceBytes.map { min(Int(jpegLength), $0) } ?? Int(jpegLength)
         guard let jpeg = preadData(fd: fd, offset: off_t(jpegOffset), length: targetLength),
-              jpeg.count >= 4,
+              (maxSliceBytes == nil ? jpeg.count == targetLength : jpeg.count >= 4),
               jpeg[0] == 0xFF, jpeg[1] == 0xD8 else {
             return nil
         }
@@ -319,8 +319,9 @@ enum FastRAWPreviewExtractor {
         }
 
         guard bestOffset > 0, bestLength >= 8_192 else { return nil }
-        guard let jpeg = preadData(fd: fd, offset: off_t(bestOffset), length: Int(bestLength)),
-              jpeg.count >= 4,
+        let expectedLength = Int(bestLength)
+        guard let jpeg = preadData(fd: fd, offset: off_t(bestOffset), length: expectedLength),
+              jpeg.count == expectedLength,
               jpeg[0] == 0xFF, jpeg[1] == 0xD8 else {
             return nil
         }
@@ -369,7 +370,8 @@ enum FastRAWPreviewExtractor {
             } else if boxSize == 0 {
                 boxSize = fileSize - offset
             }
-            guard boxSize >= headerLen, offset + boxSize <= fileSize else { break }
+            guard boxSize >= headerLen, boxSize <= fileSize - offset else { break }
+            let boxEnd = offset + boxSize
 
             // Check for `uuid` box matching Canon's PRVW container UUID
             if type0 == 0x75 && type1 == 0x75 && type2 == 0x69 && type3 == 0x64,
@@ -381,17 +383,23 @@ enum FastRAWPreviewExtractor {
                 }
                 if matches {
                     // Inside this uuid box: 8 bytes padding/unknown + `PRVW` box
-                    let innerStart = offset + headerLen + 16 + 8
-                    if innerStart + 24 <= offset + boxSize,
-                       let prvwHdr = preadData(fd: fd, offset: off_t(innerStart), length: 24),
-                       prvwHdr.count >= 24,
-                       prvwHdr[4] == 0x50, prvwHdr[5] == 0x52, prvwHdr[6] == 0x56, prvwHdr[7] == 0x57 { // "PRVW"
-                        let jpegLen = Int(readUInt32BE(prvwHdr, at: 20))
-                        let jpegPos = innerStart + 24
-                        if jpegLen >= 4_096, jpegLen <= 48 * 1024 * 1024, jpegPos + UInt64(jpegLen) <= offset + boxSize,
-                           let jpeg = preadData(fd: fd, offset: off_t(jpegPos), length: jpegLen),
-                           jpeg.count >= 4, jpeg[0] == 0xFF, jpeg[1] == 0xD8 {
-                            return jpeg
+                    let innerRelOffset: UInt64 = headerLen + 16 + 8
+                    if boxSize >= innerRelOffset + 24 {
+                        let innerStart = offset + innerRelOffset
+                        if let prvwHdr = preadData(fd: fd, offset: off_t(innerStart), length: 24),
+                           prvwHdr.count == 24,
+                           prvwHdr[4] == 0x50, prvwHdr[5] == 0x52, prvwHdr[6] == 0x56, prvwHdr[7] == 0x57 { // "PRVW"
+                            let jpegLen = Int(readUInt32BE(prvwHdr, at: 20))
+                            let jpegPos = innerStart + 24
+                            if jpegLen >= 4_096,
+                               jpegLen <= 48 * 1024 * 1024,
+                               jpegPos <= boxEnd,
+                               UInt64(jpegLen) <= boxEnd - jpegPos,
+                               let jpeg = preadData(fd: fd, offset: off_t(jpegPos), length: jpegLen),
+                               jpeg.count == jpegLen,
+                               jpeg[0] == 0xFF, jpeg[1] == 0xD8 {
+                                return jpeg
+                            }
                         }
                     }
                 }

@@ -90,7 +90,12 @@ struct ThumbnailView: View {
                 }
             }
             guard let source = await ThumbnailService.shared.source(for: url),
-                  !Task.isCancelled else { return }
+                  !Task.isCancelled else {
+                if !Task.isCancelled, loader.url == url {
+                    loader.image = nil
+                }
+                return
+            }
             if let hit = ThumbnailCache.global.image(for: source, size: bucketed) {
                 if loader.image !== hit {
                     loader.image = hit
@@ -201,7 +206,15 @@ final class ThumbnailService: @unchecked Sendable {
     nonisolated func source(for url: URL) async -> ThumbnailSource? {
         await withCheckedContinuation { continuation in
             Self.decodeQueue.async {
-                continuation.resume(returning: ThumbnailSource(url))
+                let fresh = ThumbnailSource(url)
+                if let fresh {
+                    if ThumbnailSource.peek(for: url) != fresh {
+                        ThumbnailSource.record(fresh)
+                    }
+                } else {
+                    ThumbnailSource.invalidate(url: url)
+                }
+                continuation.resume(returning: fresh)
             }
         }
     }
@@ -717,6 +730,7 @@ final class ThumbnailCache {
     /// Evicts the entire in-memory cache. Called on memory pressure events.
     func evictAll() {
         cache.removeAllObjects()
+        ThumbnailSource.invalidateAll()
         AppLogger.thumbnails.info("Memory cache evicted (all objects removed)")
     }
 }

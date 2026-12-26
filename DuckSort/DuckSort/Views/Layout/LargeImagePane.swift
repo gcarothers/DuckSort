@@ -128,16 +128,17 @@ final class SynchronizedZoomState: ObservableObject, @unchecked Sendable {
         at anchorInCanvas: CGPoint,
         canvasSize: CGSize,
         fittedSize: CGSize,
-        pixelSize: CGSize?
+        pixelSize: CGSize?,
+        backingScale: CGFloat? = nil
     ) {
         withAnimation(.spring(response: 0.18, dampingFraction: 0.94)) {
             if zoomScale > 1.02 {
                 reset()
             } else {
-                let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+                let effectiveBacking = backingScale ?? NSScreen.main?.backingScaleFactor ?? 2.0
                 let oneToOneScale: CGFloat
                 if let px = pixelSize, px.width > 0, fittedSize.width > 0 {
-                    oneToOneScale = (px.width / backingScale) / fittedSize.width
+                    oneToOneScale = (px.width / effectiveBacking) / fittedSize.width
                 } else {
                     oneToOneScale = 2.5
                 }
@@ -159,6 +160,8 @@ struct LargeImagePane: View {
     @ObservedObject var zoomState: SynchronizedZoomState
     var overrideURL: URL? = nil
     var forceRawDemosaic: Bool = false
+    var sensorPixelSize: CGSize? = nil
+    var isInteractive: Bool = true
     var onEdit: (() -> Void)? = nil
     @StateObject private var imageLoader = LargeImageLoader()
 
@@ -185,14 +188,16 @@ struct LargeImagePane: View {
                 Color.clear
                     .ignoresSafeArea()
 
-                let source = activeURL.flatMap { ThumbnailSource.peek(for: $0) }
+                let source = (imageLoader.loadError == nil) ? activeURL.flatMap { ThumbnailSource.peek(for: $0) } : nil
                 let loadedMatches = (imageLoader.loadedURL == activeURL && imageLoader.loadedRawDemosaic == forceRawDemosaic)
                 let ultraCG = loadedMatches ? imageLoader.ultraCGImage : nil
-                let highResCG = ultraCG ?? source.flatMap { LargeImageLoader.cachedCGImage(for: $0, forceRawDemosaic: forceRawDemosaic) }
+                let highResCG = ultraCG
+                    ?? (loadedMatches ? imageLoader.loadedCGImage : nil)
+                    ?? source.flatMap { LargeImageLoader.cachedCGImage(for: $0, forceRawDemosaic: forceRawDemosaic) }
                 let highResImage = (loadedMatches ? imageLoader.image : nil)
                     ?? source.flatMap { LargeImageLoader.cachedImage(for: $0, forceRawDemosaic: forceRawDemosaic) }
                 let lowResImage = (imageLoader.loadedURL == activeURL ? imageLoader.previewImage : nil)
-                    ?? activeURL.flatMap { ThumbnailCache.global.peekAnyCachedImage(for: $0) }
+                    ?? (imageLoader.loadError == nil ? activeURL.flatMap { ThumbnailCache.global.peekAnyCachedImage(for: $0) } : nil)
                     ?? source.flatMap { ThumbnailCache.global.anyCachedImage(for: $0) }
                 let lowResCG = lowResImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
 
@@ -261,7 +266,8 @@ struct LargeImagePane: View {
                                 zoomState: zoomState,
                                 canvasSize: geometry.size,
                                 fittedSize: fittedSize,
-                                pixelSize: referencePixelSize
+                                pixelSize: sensorPixelSize ?? referencePixelSize,
+                                isInteractive: isInteractive
                             )
                             .allowsHitTesting(false)
                         )
@@ -307,6 +313,7 @@ private struct ZoomCanvasEventBridge: NSViewRepresentable {
     let canvasSize: CGSize
     let fittedSize: CGSize
     let pixelSize: CGSize?
+    let isInteractive: Bool
 
     func makeNSView(context: Context) -> ZoomEventHostView {
         let view = ZoomEventHostView()
@@ -314,7 +321,8 @@ private struct ZoomCanvasEventBridge: NSViewRepresentable {
             zoomState: zoomState,
             canvasSize: canvasSize,
             fittedSize: fittedSize,
-            pixelSize: pixelSize
+            pixelSize: pixelSize,
+            isInteractive: isInteractive
         )
         return view
     }
@@ -324,7 +332,8 @@ private struct ZoomCanvasEventBridge: NSViewRepresentable {
             zoomState: zoomState,
             canvasSize: canvasSize,
             fittedSize: fittedSize,
-            pixelSize: pixelSize
+            pixelSize: pixelSize,
+            isInteractive: isInteractive
         )
     }
 
@@ -340,20 +349,26 @@ private final class ZoomEventHostView: NSView {
     private var canvasSize: CGSize = .zero
     private var fittedSize: CGSize = .zero
     private var pixelSize: CGSize?
+    private var isInteractive: Bool = true
     nonisolated(unsafe) private var monitor: Any?
-    private var isDragging = false
+    nonisolated(unsafe) private var isDragging = false
     private var lastDragPoint: CGPoint = .zero
 
     func configure(
         zoomState: SynchronizedZoomState,
         canvasSize: CGSize,
         fittedSize: CGSize,
-        pixelSize: CGSize?
+        pixelSize: CGSize?,
+        isInteractive: Bool
     ) {
         self.zoomState = zoomState
         self.canvasSize = canvasSize
         self.fittedSize = fittedSize
         self.pixelSize = pixelSize
+        self.isInteractive = isInteractive
+        if !isInteractive {
+            endDragIfNeeded()
+        }
         installMonitorIfNeeded()
     }
 
@@ -370,6 +385,14 @@ private final class ZoomEventHostView: NSView {
         if let monitor {
             NSEvent.removeMonitor(monitor)
         }
+        if isDragging {
+            isDragging = false
+            if Thread.isMainThread {
+                NSCursor.pop()
+            } else {
+                DispatchQueue.main.async { NSCursor.pop() }
+            }
+        }
     }
 
     func teardownMonitor() {
@@ -377,7 +400,7 @@ private final class ZoomEventHostView: NSView {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
-        isDragging = false
+        endDragIfNeeded()
     }
 
     private func installMonitorIfNeeded() {
@@ -397,8 +420,10 @@ private final class ZoomEventHostView: NSView {
     }
 
     private func localPointIfInside(_ event: NSEvent) -> CGPoint? {
-        guard let win = self.window,
+        guard isInteractive,
+              let win = self.window,
               event.window === win,
+              win.attachedSheet == nil,
               !self.isHiddenOrHasHiddenAncestor,
               bounds.width > 1,
               bounds.height > 1 else {
@@ -435,11 +460,13 @@ private final class ZoomEventHostView: NSView {
 
         case .smartMagnify:
             guard let local = localPointIfInside(event) else { return event }
+            let screenScale = window?.screen?.backingScaleFactor ?? window?.backingScaleFactor
             state.toggleDoubleClickZoom(
                 at: local,
                 canvasSize: cSize,
                 fittedSize: fSize,
-                pixelSize: pixelSize
+                pixelSize: pixelSize,
+                backingScale: screenScale
             )
             return nil
 
@@ -477,6 +504,10 @@ private final class ZoomEventHostView: NSView {
             return event
 
         case .leftMouseDown:
+            // Preserve macOS Control + Click context menu access even when zoomed in.
+            if event.modifierFlags.contains(.control) {
+                return event
+            }
             guard let local = localPointIfInside(event) else { return event }
             // Do not hijack clicks on any floating AppKit controls if one exists inside bounds.
             if let hit = window?.contentView?.hitTest(event.locationInWindow),
@@ -485,16 +516,19 @@ private final class ZoomEventHostView: NSView {
             }
             window?.makeFirstResponder(nil)
             if event.clickCount == 2 {
-                isDragging = false
+                endDragIfNeeded()
+                let screenScale = window?.screen?.backingScaleFactor ?? window?.backingScaleFactor
                 state.toggleDoubleClickZoom(
                     at: local,
                     canvasSize: cSize,
                     fittedSize: fSize,
-                    pixelSize: pixelSize
+                    pixelSize: pixelSize,
+                    backingScale: screenScale
                 )
                 return nil
             }
             if state.zoomScale > 1.001 {
+                endDragIfNeeded()
                 isDragging = true
                 lastDragPoint = local
                 NSCursor.closedHand.push()
@@ -566,16 +600,22 @@ private final class LargeImageCacheWrapper: @unchecked Sendable {
 @MainActor
 final class LargeImageLoader: ObservableObject {
     @Published var image: NSImage?
+    @Published var loadedCGImage: CGImage?
     @Published var previewImage: NSImage?
     @Published var ultraCGImage: CGImage?
     @Published var loadedURL: URL? = nil
     @Published var loadedRawDemosaic: Bool = false
     @Published var loadError: String? = nil
 
+    private struct InFlightEntry {
+        let task: Task<NSImage?, Never>
+        var waiters: Int
+    }
+
     nonisolated private static let cacheWrapper = LargeImageCacheWrapper()
     nonisolated private static let cacheSize = CGSize(width: 4096, height: 4096)
     nonisolated private static let ultraCacheSize = CGSize(width: 8192, height: 8192)
-    nonisolated(unsafe) private static var inFlightTasks: [String: Task<NSImage?, Never>] = [:]
+    nonisolated(unsafe) private static var inFlightTasks: [String: InFlightEntry] = [:]
     nonisolated(unsafe) private static var preloadTasks: [String: Task<Void, Never>] = [:]
     nonisolated private static let inFlightLock = NSLock()
 
@@ -594,6 +634,16 @@ final class LargeImageLoader: ObservableObject {
         }
         lastNavigationTime = now
         cancelPendingPreloads()
+    }
+
+    @MainActor
+    private static func consumeRapidScrubDelayIfActive() -> Bool {
+        guard rapidScrubActive else { return false }
+        if let last = lastNavigationTime, (ContinuousClock.now - last) < .milliseconds(120) {
+            return true
+        }
+        rapidScrubActive = false
+        return false
     }
 
     nonisolated static func cancelPendingPreloads() {
@@ -675,13 +725,16 @@ final class LargeImageLoader: ObservableObject {
             return cached.nsImage
         }
 
-        // Check or register in-flight decoding task
+        // Check or register reference-counted detached decoding task so stage
+        // transitions never hop onto MainActor and cancelling all waiters aborts I/O.
         let task: Task<NSImage?, Never> = inFlightLock.withLock {
-            if let existing = inFlightTasks[keyString] {
-                return existing
+            if var existing = inFlightTasks[keyString] {
+                existing.waiters += 1
+                inFlightTasks[keyString] = existing
+                return existing.task
             }
 
-            let newTask = Task<NSImage?, Never>(priority: .userInitiated) {
+            let newTask = Task.detached(priority: .userInitiated) { () -> NSImage? in
                 defer {
                     _ = inFlightLock.withLock {
                         inFlightTasks.removeValue(forKey: keyString)
@@ -748,30 +801,47 @@ final class LargeImageLoader: ObservableObject {
                     }
                 }
 
+                if Task.isCancelled { return nil }
+
                 // 3. QuickLook backup
                 let request = QLThumbnailGenerator.Request(
                     fileAt: url,
                     size: CGSize(width: 2048, height: 2048),
-                    scale: NSScreen.main?.backingScaleFactor ?? 2,
+                    scale: 2.0,
                     representationTypes: .thumbnail
                 )
                 if let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                    guard !Task.isCancelled else { return nil }
                     return store(representation.nsImage, representation.cgImage)
                 }
 
                 return nil
             }
 
-            inFlightTasks[keyString] = newTask
+            inFlightTasks[keyString] = InFlightEntry(task: newTask, waiters: 1)
             return newTask
         }
 
-        return await task.value
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            let taskToCancel: Task<NSImage?, Never>? = inFlightLock.withLock {
+                guard var entry = inFlightTasks[keyString] else { return nil }
+                entry.waiters -= 1
+                if entry.waiters <= 0 {
+                    inFlightTasks.removeValue(forKey: keyString)
+                    return entry.task
+                } else {
+                    inFlightTasks[keyString] = entry
+                    return nil
+                }
+            }
+            taskToCancel?.cancel()
+        }
     }
 
     static func preload(url: URL?) {
         guard let url = url else { return }
-        if let peek = ThumbnailSource.peek(for: url), cachedImage(for: peek) != nil { return }
         let pathKey = url.path
         inFlightLock.withLock {
             if preloadTasks[pathKey] != nil { return }
@@ -942,23 +1012,27 @@ final class LargeImageLoader: ObservableObject {
         ultraCGImage = nil
         guard let url = url else {
             image = nil
+            loadedCGImage = nil
             previewImage = nil
             loadedURL = nil
             loadedRawDemosaic = false
             return
         }
 
-        // 0. Zero-syscall Frame-0 synchronous peek (no blank flash!)
-        if let peek = ThumbnailSource.peek(for: url) {
+        // 0. Zero-syscall Frame-0 synchronous peek (no blank flash!), followed
+        // by an off-MainActor `stat()` check so external disk edits or deletions
+        // still invalidate and reload accurately.
+        let peek = ThumbnailSource.peek(for: url)
+        if let peek {
             if let cached = Self.cachedImage(for: peek, forceRawDemosaic: forceRawDemosaic) {
                 image = cached
+                loadedCGImage = Self.cachedCGImage(for: peek, forceRawDemosaic: forceRawDemosaic)
                 previewImage = nil
                 loadedURL = url
                 loadedRawDemosaic = forceRawDemosaic
-                return
-            }
-            if let proxy = ThumbnailCache.global.anyCachedImage(for: peek) {
+            } else if let proxy = ThumbnailCache.global.anyCachedImage(for: peek) {
                 image = nil
+                loadedCGImage = nil
                 previewImage = proxy
                 loadedURL = url
                 loadedRawDemosaic = false
@@ -967,13 +1041,28 @@ final class LargeImageLoader: ObservableObject {
 
         guard let source = await ThumbnailService.shared.source(for: url),
               !Task.isCancelled else {
-            if !Task.isCancelled { loadError = "Failed to load image" }
+            if !Task.isCancelled {
+                image = nil
+                loadedCGImage = nil
+                previewImage = nil
+                loadedURL = nil
+                loadedRawDemosaic = false
+                loadError = "Failed to load image"
+            }
             return
         }
 
-        // 1. High-res cache hit
+        if let peek, peek != source {
+            // File was modified on disk since `peek` was recorded — drop stale Frame-0 preview.
+            image = nil
+            loadedCGImage = nil
+            previewImage = nil
+        }
+
+        // 1. Verified high-res cache hit
         if let cached = Self.cachedImage(for: source, forceRawDemosaic: forceRawDemosaic) {
             image = cached
+            loadedCGImage = Self.cachedCGImage(for: source, forceRawDemosaic: forceRawDemosaic)
             previewImage = nil
             loadedURL = url
             loadedRawDemosaic = forceRawDemosaic
@@ -982,15 +1071,17 @@ final class LargeImageLoader: ObservableObject {
 
         // 2. Instantly promote any cached thumbnail OR fast ~1 ms embedded header preview
         // so rapid arrow-key scrubbing renders every single photo instantaneously.
-        if loadedURL != url || previewImage == nil {
+        if loadedURL != url || (image == nil && previewImage == nil) {
             if let proxy = ThumbnailCache.global.anyCachedImage(for: source) {
                 image = nil
+                loadedCGImage = nil
                 previewImage = proxy
                 loadedURL = url
                 loadedRawDemosaic = false
             } else if let fastEmbedded = await ThumbnailService.shared.embeddedPreview(for: source, maxPixels: 960),
                       !Task.isCancelled {
                 image = nil
+                loadedCGImage = nil
                 previewImage = fastEmbedded
                 loadedURL = url
                 loadedRawDemosaic = false
@@ -1001,7 +1092,7 @@ final class LargeImageLoader: ObservableObject {
         // wait briefly before starting a 4096 px decode so passing frames consume zero
         // heavy decode slots. The instant you stop on a photo, all CPU cores are free
         // and the full-resolution image pops in within ~40–100 ms.
-        if Self.rapidScrubActive {
+        if Self.consumeRapidScrubDelayIfActive() {
             try? await Task.sleep(for: .milliseconds(90))
             if Task.isCancelled { return }
         }
@@ -1011,6 +1102,7 @@ final class LargeImageLoader: ObservableObject {
 
         if let decoded {
             self.image = decoded
+            self.loadedCGImage = Self.cachedCGImage(for: source, forceRawDemosaic: forceRawDemosaic)
             self.loadedURL = url
             self.loadedRawDemosaic = forceRawDemosaic
         } else if image == nil && previewImage == nil {

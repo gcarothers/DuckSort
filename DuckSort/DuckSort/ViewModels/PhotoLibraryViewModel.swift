@@ -542,6 +542,7 @@ final class PhotoLibraryViewModel: ObservableObject {
     private let transferService = FileTransferService()
     private let routedTransfer = RoutedTransferService()
     private let metadataReader = MetadataReader()
+    private let sqliteCache: SQLiteMetadataCache
     private var scanTask: Task<Void, Never>?
     private var transferTask: Task<Void, Never>?
     private var tagTask: Task<Void, Never>?
@@ -583,11 +584,13 @@ final class PhotoLibraryViewModel: ObservableObject {
     init(
         tagStore: TagStore? = nil,
         ruleStore: ExportRuleStore? = nil,
-        packLibrary: TagPackLibrary? = nil
+        packLibrary: TagPackLibrary? = nil,
+        sqliteCache: SQLiteMetadataCache = .shared
     ) {
         self.tagStore = tagStore ?? TagStore()
         self.ruleStore = ruleStore ?? ExportRuleStore()
         self.packLibrary = packLibrary ?? TagPackLibrary()
+        self.sqliteCache = sqliteCache
 
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.ducksort.duckdevelop.edited"),
@@ -836,12 +839,30 @@ final class PhotoLibraryViewModel: ObservableObject {
         let tagNames = Set(tagStore.assignedTags(for: photo.id).map(\.name))
         let existingSnapshot = photoMetadata[photo.id]
         let reader = metadataReader
+        let cache = sqliteCache
         let previousTask = tagTask
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
             let result: Result<Void, Error> = await Task.detached(priority: .utility) {
                 let snapshot = existingSnapshot ?? (photo.preferredPreviewURL.map { reader.metadata(for: $0) } ?? MetadataSnapshot())
-                return Result { try xmpTagging.updateCaption(normalized, for: photo, tagNames: tagNames, metadata: snapshot) }
+                return Result {
+                    try xmpTagging.updateCaption(normalized, for: photo, tagNames: tagNames, metadata: snapshot)
+                    if let meta = existingSnapshot {
+                        Self.refreshSQLiteCacheAfterXMPWrite(
+                            items: [(
+                                photo: photo,
+                                entry: CachedPhotoMetadataEntry(
+                                    metadata: meta,
+                                    sidecarTags: Array(tagNames),
+                                    sidecarRating: photo.rating,
+                                    sidecarPick: photo.pick,
+                                    sidecarDescription: normalized
+                                )
+                            )],
+                            cache: cache
+                        )
+                    }
+                }
             }.value
             if case .failure(let error) = result {
                 self?.errorMessage = error.localizedDescription
@@ -1197,11 +1218,20 @@ final class PhotoLibraryViewModel: ObservableObject {
                         merged.rating = existing.rating
                         merged.pick = existing.pick
                         merged.sidecarConflicts = scanned.sidecarConflicts
+                        for url in existing.mediaFiles {
+                            ThumbnailSource.invalidate(url: url)
+                        }
+                        for url in scanned.mediaFiles {
+                            ThumbnailSource.invalidate(url: url)
+                        }
                         updatedSets.append(merged)
                         modifiedCount += 1
                     }
                 } else {
                     removedCount += 1
+                    for url in existing.mediaFiles {
+                        ThumbnailSource.invalidate(url: url)
+                    }
                     self.photoMetadata.removeValue(forKey: existing.id)
                     self.photoCaptions.removeValue(forKey: existing.id)
                     self.photoDateCache.removeValue(forKey: existing.id)
@@ -1290,6 +1320,7 @@ final class PhotoLibraryViewModel: ObservableObject {
 
         AppLogger.metadata.info("Starting cached multi-pass metadata load: \(sets.count) sets, batch size \(batchSize)")
 
+        let cache = sqliteCache
         metadataTask = Task { @MainActor [weak self, metadataReader, xmpTagging] in
             // Pass 0 (Instant SQLite Cache — ~15–30 ms for 5,000+ photos):
             // Batch lookup every photo whose (mtime, fileSize, xmpMtime) matches disk.
@@ -1298,7 +1329,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                     guard let mediaURL = photo.preferredPreviewURL else { return nil }
                     return (photo.id, mediaURL, XMPTaggingService.xmpSidecarURLs(for: photo).first)
                 }
-                return SQLiteMetadataCache.shared.batchLookup(items: lookupItems)
+                return cache.batchLookup(items: lookupItems)
             }.value
             guard !Task.isCancelled, let self else { return }
 
@@ -1380,7 +1411,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                     return (photo, entry)
                 }
                 Task.detached(priority: .background) {
-                    SQLiteMetadataCache.shared.batchStore(toStore.compactMap { photo, entry in
+                    cache.batchStore(toStore.compactMap { photo, entry in
                         guard let mediaURL = photo.preferredPreviewURL else { return nil }
                         return (mediaURL, XMPTaggingService.xmpSidecarURLs(for: photo).first, entry)
                     })
@@ -1920,6 +1951,7 @@ final class PhotoLibraryViewModel: ObservableObject {
             uniqueKeysWithValues: ids.compactMap { id in photoCaptions[id].map { (id, $0) } }
         )
         let reader = metadataReader
+        let cache = sqliteCache
         let previousTask = tagTask
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
@@ -1952,7 +1984,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                                 sidecarDescription: captionsSnapshot[item.photo.id]
                             )
                         )
-                    })
+                    }, cache: cache)
                 }
                 return err
             }.value
@@ -2032,6 +2064,7 @@ final class PhotoLibraryViewModel: ObservableObject {
             uniqueKeysWithValues: ids.compactMap { id in photoCaptions[id].map { (id, $0) } }
         )
         let reader = metadataReader
+        let cache = sqliteCache
         let previousTask = tagTask
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
@@ -2064,7 +2097,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                                 sidecarDescription: captionsSnapshot[item.photo.id]
                             )
                         )
-                    })
+                    }, cache: cache)
                 }
                 return err
             }.value
@@ -2075,7 +2108,8 @@ final class PhotoLibraryViewModel: ObservableObject {
     }
 
     nonisolated private static func refreshSQLiteCacheAfterXMPWrite(
-        items: [(photo: PhotoSet, entry: CachedPhotoMetadataEntry)]
+        items: [(photo: PhotoSet, entry: CachedPhotoMetadataEntry)],
+        cache: SQLiteMetadataCache = .shared
     ) {
         guard !items.isEmpty else { return }
         let rows: [(mediaURL: URL, xmpURL: URL?, entry: CachedPhotoMetadataEntry)] = items.compactMap { photo, entry in
@@ -2083,7 +2117,7 @@ final class PhotoLibraryViewModel: ObservableObject {
             return (mediaURL, XMPTaggingService.xmpSidecarURLs(for: photo).first, entry)
         }
         guard !rows.isEmpty else { return }
-        SQLiteMetadataCache.shared.batchStore(rows)
+        cache.batchStore(rows)
     }
 
     nonisolated private static func runParallelXMPWrites<T: Sendable>(
@@ -2166,6 +2200,7 @@ final class PhotoLibraryViewModel: ObservableObject {
             let tagNames: Set<String>
             let hasTags: Bool
             let metadata: MetadataSnapshot?
+            let caption: String?
         }
         let targets = states.compactMap { state -> RestoreWriteItem? in
             guard let index = photoSetIndex[state.photoSetID] else { return nil }
@@ -2175,16 +2210,18 @@ final class PhotoLibraryViewModel: ObservableObject {
                 photo: photo,
                 tagNames: names,
                 hasTags: !state.tagIDs.isEmpty,
-                metadata: photoMetadata[photo.id]
+                metadata: photoMetadata[photo.id],
+                caption: photoCaptions[photo.id]
             )
         }
 
         let reader = metadataReader
+        let cache = sqliteCache
         let previousTask = tagTask
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
             let errorText: String? = await Task.detached(priority: .utility) {
-                await Self.runParallelXMPWrites(items: targets) { target in
+                let err = await Self.runParallelXMPWrites(items: targets) { target in
                     let snapshot = target.metadata ?? (target.photo.preferredPreviewURL.map { reader.metadata(for: $0) } ?? MetadataSnapshot())
                     do {
                         try xmpTagging.updatePermanentTags(
@@ -2204,6 +2241,22 @@ final class PhotoLibraryViewModel: ObservableObject {
                         return "Failed to sync XMP on undo/redo: \(error.localizedDescription)"
                     }
                 }
+                if err == nil {
+                    Self.refreshSQLiteCacheAfterXMPWrite(items: targets.compactMap { target in
+                        guard let meta = target.metadata else { return nil }
+                        return (
+                            photo: target.photo,
+                            entry: CachedPhotoMetadataEntry(
+                                metadata: meta,
+                                sidecarTags: target.hasTags ? Array(target.tagNames) : [],
+                                sidecarRating: target.photo.rating,
+                                sidecarPick: target.photo.pick,
+                                sidecarDescription: target.caption
+                            )
+                        )
+                    }, cache: cache)
+                }
+                return err
             }.value
             if let errorText {
                 self?.errorMessage = errorText
@@ -2619,7 +2672,10 @@ final class PhotoLibraryViewModel: ObservableObject {
         for neighborIndex in neighbors {
             if neighborIndex >= 0 && neighborIndex < sets.count {
                 let neighborSet = sets[neighborIndex]
-                if let url = neighborSet.preferredPreviewURL {
+                let preloadURL = isLargeImageViewerOpen
+                    ? (activeViewerURL(for: neighborSet) ?? neighborSet.preferredPreviewURL)
+                    : neighborSet.preferredPreviewURL
+                if let url = preloadURL {
                     LargeImageLoader.preload(url: url)
                     if isLargeImageViewerOpen && visionSuggestionsCache[neighborSet.id] == nil && UserPreferences.shared.autoTaggingEnabled {
                         Task { @MainActor [weak self] in
@@ -3145,6 +3201,7 @@ final class PhotoLibraryViewModel: ObservableObject {
             )
         }
         let reader = metadataReader
+        let cache = sqliteCache
         let previousTask = tagTask
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
@@ -3175,7 +3232,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                                 sidecarDescription: job.caption
                             )
                         )
-                    })
+                    }, cache: cache)
                 }
                 return err
             }.value
@@ -3203,6 +3260,11 @@ final class PhotoLibraryViewModel: ObservableObject {
         tagStore.setTagsBatch(emptyBatch)
         registerUndo(beforeStates: before, actionName: "Clear Tags")
         statusMessage = "Clearing tags for \(selected.count) selected photo sets..."
+        let clearCacheItems: [(photo: PhotoSet, meta: MetadataSnapshot, caption: String?)] = selected.compactMap { photo in
+            guard let meta = photoMetadata[photo.id] else { return nil }
+            return (photo, meta, photoCaptions[photo.id])
+        }
+        let cache = sqliteCache
         tagTask = Task { @MainActor [weak self, xmpTagging] in
             _ = await previousTask?.result
             let result: Result<Void, Error> = await Task.detached(priority: .utility) {
@@ -3217,6 +3279,21 @@ final class PhotoLibraryViewModel: ObservableObject {
                 }) {
                     throw NSError(domain: "DuckSort.XMP", code: 1, userInfo: [NSLocalizedDescriptionKey: err])
                 }
+                Self.refreshSQLiteCacheAfterXMPWrite(
+                    items: clearCacheItems.map { item in
+                        (
+                            photo: item.photo,
+                            entry: CachedPhotoMetadataEntry(
+                                metadata: item.meta,
+                                sidecarTags: [],
+                                sidecarRating: item.photo.rating,
+                                sidecarPick: item.photo.pick,
+                                sidecarDescription: item.caption
+                            )
+                        )
+                    },
+                    cache: cache
+                )
             }.result
             guard let self else { return }
             switch result {
@@ -3744,7 +3821,7 @@ final class PhotoLibraryViewModel: ObservableObject {
                     matches = true
                 } else if photoSet.mediaFiles.count > 1 {
                     for fileURL in photoSet.mediaFiles.dropFirst() {
-                        let filePath = fileURL.path
+                        let filePath = fileURL.standardizedFileURL.path
                         if filePath == subfolderPath || filePath.hasPrefix(subfolderPrefix) {
                             matches = true
                             break

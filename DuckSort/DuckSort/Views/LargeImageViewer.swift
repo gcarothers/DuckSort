@@ -11,6 +11,7 @@ import AppKit
 
 struct LargeImageViewer: View {
     @ObservedObject var viewModel: PhotoLibraryViewModel
+    var isOverlayActive: Bool = false
     @State private var isDevelopHovered = false
     @State private var isInspectorHovered = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -151,6 +152,16 @@ struct LargeImageViewer: View {
         }
     }
 
+    private func sensorPixelSize(for photo: PhotoSet) -> CGSize? {
+        guard let meta = viewModel.photoMetadata[photo.id],
+              let w = meta.pixelWidth, let h = meta.pixelHeight,
+              w > 0, h > 0 else { return nil }
+        if let orient = meta.orientation, (orient >= 5 && orient <= 8) {
+            return CGSize(width: h, height: w)
+        }
+        return CGSize(width: w, height: h)
+    }
+
     @ViewBuilder
     private var imagePane: some View {
         let selected = viewModel.selectedPhotoSets
@@ -175,7 +186,9 @@ struct LargeImageViewer: View {
                     photoSet: activePhoto,
                     zoomState: viewModel.singleZoomState,
                     overrideURL: viewModel.activeViewerURL(for: activePhoto),
-                    forceRawDemosaic: isExplicitRaw
+                    forceRawDemosaic: isExplicitRaw,
+                    sensorPixelSize: sensorPixelSize(for: activePhoto),
+                    isInteractive: !isOverlayActive
                 )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
@@ -190,7 +203,12 @@ struct LargeImageViewer: View {
         case 2:
             HStack(spacing: Theme.Space.s12) {
                 ForEach(selected) { photo in
-                    LargeImagePane(photoSet: photo, zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: photo,
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: photo),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
@@ -200,7 +218,12 @@ struct LargeImageViewer: View {
         case 3:
             HStack(spacing: Theme.Space.s12) {
                 ForEach(selected) { photo in
-                    LargeImagePane(photoSet: photo, zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: photo,
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: photo),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
@@ -210,24 +233,44 @@ struct LargeImageViewer: View {
         case 4:
             VStack(spacing: Theme.Space.s12) {
                 HStack(spacing: Theme.Space.s12) {
-                    LargeImagePane(photoSet: selected[0], zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: selected[0],
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: selected[0]),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl))
-                    LargeImagePane(photoSet: selected[1], zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: selected[1],
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: selected[1]),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl))
                 }
                 HStack(spacing: Theme.Space.s12) {
-                    LargeImagePane(photoSet: selected[2], zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: selected[2],
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: selected[2]),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl))
-                    LargeImagePane(photoSet: selected[3], zoomState: viewModel.sharedZoomState) {
+                    LargeImagePane(
+                        photoSet: selected[3],
+                        zoomState: viewModel.sharedZoomState,
+                        sensorPixelSize: sensorPixelSize(for: selected[3]),
+                        isInteractive: !isOverlayActive
+                    ) {
                         viewModel.openSelectedInDuckDevelop()
                     }
                         .background(Theme.Color.background, in: RoundedRectangle(cornerRadius: Theme.Radius.xl))

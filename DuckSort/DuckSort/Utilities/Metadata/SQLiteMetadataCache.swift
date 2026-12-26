@@ -137,9 +137,9 @@ final class SQLiteMetadataCache: @unchecked Sendable {
                 let cachedXmpMtime = sqlite3_column_double(stmt, 2)
 
                 let live = Self.fingerprint(for: item.mediaURL, xmpURL: item.xmpURL)
-                if abs(cachedMtime - live.mtime) < 0.001
+                if abs(cachedMtime - live.mtime) < 1e-6
                     && cachedSize == live.fileSize
-                    && abs(cachedXmpMtime - live.xmpMtime) < 0.001 {
+                    && abs(cachedXmpMtime - live.xmpMtime) < 1e-6 {
                     if let blobPtr = sqlite3_column_blob(stmt, 3) {
                         let byteCount = Int(sqlite3_column_bytes(stmt, 3))
                         let data = Data(bytes: blobPtr, count: byteCount)

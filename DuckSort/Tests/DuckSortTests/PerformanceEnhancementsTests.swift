@@ -428,12 +428,82 @@ struct PerformanceEnhancementsTests {
         #expect(max(decoded.width, decoded.height) == 512)
     }
 
+    @Test("Malformed .CR3 64-bit largesize overflow and truncated .RAF preview fail safely without crashing")
+    func malformedCR3LargeSizeOverflowAndTruncatedRAFFailSafely() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MalformedRAW-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // 1. Corrupt .CR3 where box #2 has `boxSize == 1` and `largesize = UInt64.max` (after 24-byte ftyp offset)
+        var cr3 = Data()
+        Self.appendUInt32BE(24, to: &cr3)
+        cr3.append(contentsOf: Array("ftypcrx ".utf8))
+        Self.appendUInt32BE(1, to: &cr3)
+        cr3.append(contentsOf: Array("crx isom".utf8))
+        Self.appendUInt32BE(1, to: &cr3) // triggers 64-bit largesize
+        cr3.append(contentsOf: Array("uuid".utf8))
+        cr3.append(contentsOf: [UInt8](repeating: 0xFF, count: 8)) // UInt64.max
+        cr3.append(Data(repeating: 0, count: 48))
+
+        let corruptCR3 = dir.appendingPathComponent("CORRUPT.CR3")
+        try cr3.write(to: corruptCR3)
+        #expect(FastRAWPreviewExtractor.extractEmbeddedJPEGData(from: corruptCR3) == nil)
+        #expect(FastRAWPreviewExtractor.decodePreviewCGImage(from: corruptCR3, maxPixels: 512) == nil)
+
+        // 2. Truncated .RAF declaring a 16 KB embedded JPEG while file ends after 32 bytes of JPEG
+        var raf = Data(repeating: 0, count: 0x80)
+        raf.replaceSubrange(0..<16, with: Array("FUJIFILMCCD-RAW ".utf8))
+        var ptrs = Data()
+        Self.appendUInt32BE(0x80, to: &ptrs)
+        Self.appendUInt32BE(16_384, to: &ptrs)
+        raf.replaceSubrange(0x54..<0x5C, with: ptrs)
+        raf.append(contentsOf: [0xFF, 0xD8, 0xFF, 0xE1])
+        raf.append(Data(repeating: 0, count: 28))
+
+        let truncatedRAF = dir.appendingPathComponent("TRUNC.RAF")
+        try raf.write(to: truncatedRAF)
+        #expect(FastRAWPreviewExtractor.extractEmbeddedJPEGData(from: truncatedRAF) == nil)
+        #expect(FastRAWPreviewExtractor.decodePreviewCGImage(from: truncatedRAF, maxPixels: 1024) == nil)
+    }
+
     @Test @MainActor
-    func sqliteStatFingerprintAndWriteThroughRefreshAfterCullingAndTags() async throws {
+    func largeImageLoaderInvalidatesPeekOnDiskOverwriteAndDeletion() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LoaderPeekInv-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let url = dir.appendingPathComponent("LIVE_0001.jpg")
+        try Self.makeNoisyEXIFJPEGData(width: 400, height: 300).write(to: url)
+
+        let loader = LargeImageLoader()
+        await loader.load(url: url)
+        let firstCG = try #require(loader.loadedCGImage)
+        #expect(firstCG.width == 400 && firstCG.height == 300)
+        #expect(ThumbnailSource.peek(for: url) != nil)
+
+        // Overwrite on disk with different dimensions (different st_size / mtime) without notifying FolderWatcher
+        try Self.makeNoisyEXIFJPEGData(width: 640, height: 480).write(to: url, options: .atomic)
+        await loader.load(url: url)
+        let updatedCG = try #require(loader.loadedCGImage)
+        #expect(updatedCG.width == 640 && updatedCG.height == 480)
+        #expect(loader.loadError == nil)
+
+        // Delete file on disk: peek must be invalidated and load must report failure cleanly
+        try FileManager.default.removeItem(at: url)
+        await loader.load(url: url)
+        #expect(loader.image == nil)
+        #expect(loader.loadedCGImage == nil)
+        #expect(loader.loadError == "Failed to load image")
+        #expect(ThumbnailSource.peek(for: url) == nil)
+    }
+
+    @Test @MainActor
+    func sqliteStatFingerprintAndWriteThroughRefreshAfterCullingUndoClearAndCaptions() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SQLiteWT-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        let localCache = SQLiteMetadataCache(databaseURL: dir.appendingPathComponent("test_metadata.sqlite"))
         let store = TagStore(storeURL: dir.appendingPathComponent("tags.json"))
         _ = store.ensureTags(named: ["Portfolio"])
         let portfolioTag = try #require(store.tags.first(where: { $0.name == "Portfolio" }))
@@ -443,11 +513,11 @@ struct PerformanceEnhancementsTests {
         try jpeg.write(to: mediaURL)
         let xmpURL = dir.appendingPathComponent("DSCF9001.xmp")
 
-        // Seed initial SQLite entry (no XMP yet)
+        // Seed initial SQLite entry in isolated temp DB (no XMP yet)
         let snap = MetadataReader().metadata(for: mediaURL)
         let set = PhotoSet(baseName: "DSCF9001", mediaFiles: [mediaURL], editPath: nil)
         let set2 = PhotoSet(baseName: "DSCF9002", mediaFiles: [mediaURL], editPath: nil)
-        SQLiteMetadataCache.shared.batchStore([(
+        localCache.batchStore([(
             mediaURL: mediaURL,
             xmpURL: xmpURL,
             entry: CachedPhotoMetadataEntry(
@@ -459,7 +529,7 @@ struct PerformanceEnhancementsTests {
             )
         )])
 
-        let vm = PhotoLibraryViewModel(tagStore: store)
+        let vm = PhotoLibraryViewModel(tagStore: store, sqliteCache: localCache)
         vm.photoSets = [set, set2]
         vm.setPhotoMetadata(for: set.id, metadata: snap)
         #expect(vm.availableCameraModels == ["X100VI"])
@@ -472,20 +542,40 @@ struct PerformanceEnhancementsTests {
         vm.focusPhoto(id: set.id)
         #expect(vm.currentFocusedPhotoSet?.id == set.id)
 
-        // Mutate rating, pick, and tag -> triggers XMP writes + write-through SQLite update
+        // 1. Mutate rating, pick, tag, and caption -> triggers XMP writes + write-through SQLite update
         vm.setRating(5, for: set.id)
         vm.setPick(1, for: set.id)
         vm.applyTag(portfolioTag, toPhotoSets: [vm.photoSets[0]])
+        vm.setCaption("Golden hour street frame", for: set.id)
+        await vm.waitForPendingEdits()
+
+        let hit1 = try #require(localCache.batchLookup(items: [(id: set.id, mediaURL: mediaURL, xmpURL: xmpURL)])[set.id])
+        #expect(hit1.sidecarRating == 5)
+        #expect(hit1.sidecarPick == 1)
+        #expect(hit1.sidecarTags == ["Portfolio"])
+        #expect(hit1.sidecarDescription == "Golden hour street frame")
+        #expect(hit1.metadata.cameraModel == "X100VI")
+
+        // 2. Undo tag -> SQLite write-through reflects tag removal immediately
+        vm.undo()
+        await vm.waitForPendingEdits()
+        let hitUndo = try #require(localCache.batchLookup(items: [(id: set.id, mediaURL: mediaURL, xmpURL: xmpURL)])[set.id])
+        #expect(hitUndo.sidecarTags.isEmpty)
+        #expect(hitUndo.sidecarRating == 5)
+
+        // 3. Redo tag -> SQLite write-through restores tag immediately
+        vm.redo()
+        await vm.waitForPendingEdits()
+        let hitRedo = try #require(localCache.batchLookup(items: [(id: set.id, mediaURL: mediaURL, xmpURL: xmpURL)])[set.id])
+        #expect(hitRedo.sidecarTags == ["Portfolio"])
+
+        // 4. Clear all culling edits ('0' hotkey path) -> SQLite write-through clears rating, pick, and tags
+        vm.clearCullingEdits(forIDs: [set.id])
         await vm.waitForPendingEdits()
         await store.waitForSave()
-        // Allow detached SQLite write-through task to commit
-        try await Task.sleep(nanoseconds: 120_000_000)
-
-        let hits = SQLiteMetadataCache.shared.batchLookup(items: [(id: set.id, mediaURL: mediaURL, xmpURL: xmpURL)])
-        let hit = try #require(hits[set.id], "Write-through SQLite entry should stay warm after XMP edits")
-        #expect(hit.sidecarRating == 5)
-        #expect(hit.sidecarPick == 1)
-        #expect(hit.sidecarTags == ["Portfolio"])
-        #expect(hit.metadata.cameraModel == "X100VI")
+        let hitCleared = try #require(localCache.batchLookup(items: [(id: set.id, mediaURL: mediaURL, xmpURL: xmpURL)])[set.id])
+        #expect(hitCleared.sidecarRating == nil)
+        #expect(hitCleared.sidecarPick == 0)
+        #expect(hitCleared.sidecarTags.isEmpty)
     }
 }

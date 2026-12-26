@@ -51,7 +51,7 @@ struct ContentView: View {
         .toolbar { mainToolbar }
         .overlay {
             if viewModel.isLargeImageViewerOpen {
-                LargeImageViewer(viewModel: viewModel)
+                LargeImageViewer(viewModel: viewModel, isOverlayActive: showOnboarding)
                     .transition(.opacity)
             }
         }
@@ -942,82 +942,5 @@ struct WindowConfigurator: NSViewRepresentable {
         window.styleMask.insert(.fullSizeContentView)
         window.backgroundColor = NSColor(Theme.Color.background)
         onAttach?(window)
-    }
-}
-
-// MARK: - Zoom Toolbar Helpers
-struct ZoomToolbarGroup: View {
-    @ObservedObject var viewModel: PhotoLibraryViewModel
-    
-    var body: some View {
-        let zoomState = (viewModel.selectedPhotoSets.count >= 2 && viewModel.selectedPhotoSets.count <= 4) ? viewModel.sharedZoomState : viewModel.singleZoomState
-        ZoomToolbarGroupInner(zoomState: zoomState)
-    }
-}
-
-struct ZoomToolbarGroupInner: View {
-    @ObservedObject var zoomState: SynchronizedZoomState
-    @State private var isZoomOutHovered = false
-    @State private var isZoomInHovered = false
-    @State private var isResetZoomHovered = false
-    
-    var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                withAnimation(.spring()) {
-                    zoomState.zoomScale = max(0.5, min(5.0, zoomState.zoomScale * 0.7))
-                    zoomState.panOffset = .zero
-                    zoomState.accumulatedPan = .zero
-                }
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(isZoomOutHovered ? Theme.Color.accent : Theme.Color.textPrimary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isZoomOutHovered = $0 }
-            .help("Zoom Out")
-            
-            Text(String(format: "%.0f%%", (zoomState.zoomScale + zoomState.currentAmount) * 100))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(Theme.Color.textPrimary)
-                .frame(width: 44, alignment: .center)
-            
-            Button {
-                withAnimation(.spring()) {
-                    zoomState.zoomScale = max(0.5, min(5.0, zoomState.zoomScale * 1.4))
-                    zoomState.panOffset = .zero
-                    zoomState.accumulatedPan = .zero
-                }
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(isZoomInHovered ? Theme.Color.accent : Theme.Color.textPrimary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isZoomInHovered = $0 }
-            .help("Zoom In")
-            
-            Button {
-                withAnimation(.spring()) {
-                    zoomState.zoomScale = 1.0
-                    zoomState.panOffset = .zero
-                    zoomState.accumulatedPan = .zero
-                }
-            } label: {
-                Image(systemName: "arrow.2.squarepath")
-                    .font(.system(size: 11))
-                    .foregroundStyle(isResetZoomHovered ? Theme.Color.accent : Theme.Color.textPrimary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isResetZoomHovered = $0 }
-            .help("Reset Zoom")
-        }
     }
 }
