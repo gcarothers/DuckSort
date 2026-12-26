@@ -14,7 +14,8 @@ own CI run passed.
 1. Merge the features and fixes first. The release commit holds only the version and changelog.
 2. In `DuckSort/DuckSort/Info.plist`, set `CFBundleShortVersionString` and add one to
    `CFBundleVersion`. Never reuse a version or lower the build number.
-3. Add a `## [vX.Y.Z] — YYYY-MM-DD` entry to `CHANGELOG.md`, written for photographers.
+3. Add a `## [vX.Y.Z] — YYYY-MM-DD` entry to `CHANGELOG.md`, written for photographers. Entries run
+   oldest to newest, so it goes last, just above "How to Upgrade".
 4. From `DuckSort/`, run `swift test` and `python3 -B scripts/check_repo.py`.
 5. Commit as `release: prepare vX.Y.Z` and get it onto `main`.
 

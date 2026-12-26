@@ -6,16 +6,17 @@ SwiftUI, macOS 27+, Xcode 27+. How photographers use it is described in
 changing a workflow.
 
 This file is shared by every coding agent. `CLAUDE.md` links here, and
-`.claude/skills/` links to `.agents/skills/`. Edit the real files.
+each skill in `.agents/skills/` has a link in `.claude/skills/`. Edit the real files, and add
+the link when you add a skill.
 
 ## Repo map
 
 The Swift package is in `DuckSort/`, one level below the repository root.
 
 - `DuckSort/DuckSort/`: the app
-  - `Models/`: `PhotoSet` (one photo and all its files), tags, export rules, preferences
+  - `Models/`: `PhotoSet` (one photo, its formats and its edit files), tags, export rules, preferences
   - `ViewModels/`: `PhotoLibraryViewModel` holds most app state. `PeopleReview` holds face review.
-  - `Views/`: SwiftUI. The large viewer and its `LargeImageLoader` are in `Views/Layout/LargeImagePane.swift`.
+  - `Views/`: SwiftUI. `LargeImageViewer.swift` is the viewer window. `Layout/LargeImagePane.swift` holds the zoomable photo and `LargeImageLoader`.
   - `Utilities/`: `Metadata/` (EXIF, XMP, SQLite cache), `Transfers/` (copy, move, undo),
     `Cache/` (thumbnails, RAW previews), `Scanner/`, `AI/`, `Updates/`
 - `DuckSort/Tests/DuckSortTests/`: Swift Testing suites
@@ -33,7 +34,7 @@ MetadataHelper/prepare-stamping.sh   # once per checkout, and after deleting .bu
 swift build
 swift test
 swift test --filter SidecarWriteTests
-xcodegen generate                    # after adding, renaming or deleting a Swift file
+xcodegen generate                    # after adding, moving, renaming or deleting a Swift file
 python3 -B scripts/check_repo.py     # Xcode project and changelog are up to date
 ```
 
@@ -46,7 +47,8 @@ is safe on a slower one.
 ### Never lose a photographer's work
 
 - A photo is a family: RAW, HEIF, JPEG, `.photo-edit`, `.duckdevelop`,
-  `.duckdevelop-fx` and `.xmp`. Copy, move, undo and count them together. A new
+  `.duckdevelop-fx` and `.xmp`. Copy, move and undo them together. `PhotoSet.allFiles`
+  leaves out `.xmp`, so get those from `XMPTaggingService.xmpSidecarURLs(for:)`. A new
   sidecar type must work in folder scans, single-file imports, live updates and
   transfers (`0717061` fixed the places the first version missed).
 - Delete an original only after every file in its family has been copied (`649b15d`).
@@ -84,12 +86,14 @@ is safe on a slower one.
 ### Keep tests away from real user data
 
 - Pass temporary locations: `TagStore(storeURL:)`, `TagPackLibrary(storeURL:)`,
-  `SQLiteMetadataCache(databaseURL:)`, and `TempDir.make()` for files. The default
-  initializers open the user's own data.
+  `SQLiteMetadataCache(databaseURL:)`, `DiskThumbnailCache(directory:)`,
+  `PeopleModelStore(root:)`, and `TempDir.make()` for files. The default initializers open
+  the user's own data. `ExportRuleStore` and `UserPreferences.shared` cannot be redirected
+  yet, so never change them in a test without adding that first.
 - Use `PhotoLibraryViewModel.isRunningUnitTests` for startup work that tests must
   skip. Checking for XCTest alone misses the Swift Testing runner (`f346edd`).
 - Suites run in parallel. Tests that empty or depend on `LargeImageLoader`'s shared
-  cache belong in the serialized `PeopleWorkspaceTests`.
+  cache or `ThumbnailSource.peek` belong in the serialized `PeopleWorkspaceTests`.
 - Wait for a condition with a deadline. A fixed sleep fails on slower CI machines.
 
 ### SwiftUI

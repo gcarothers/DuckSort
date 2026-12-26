@@ -11,9 +11,9 @@ Write the subject as `subsystem: imperative summary`:
 viewer: keep decoded pixels when the image cache is evicted
 ```
 
-- Name the part of the app that changed. Prefixes in use include `people`, `metadata`,
+- Name the part of the app that changed. Use a prefix such as `people`, `metadata`,
   `export`, `transfers`, `keyboard`, `sidebar`, `viewer`, `cache`, `thumbnails`, `build`,
-  `ci`, `docs`, `tests` and `release`. Check `git log --oneline -- <files>` for others.
+  `ci`, `docs`, `tests` or `release`. Check `git log --oneline -- <files>` for others.
 - Do not use Conventional Commits (`feat:`, `fix(viewer):`, `chore:`). Older history does.
 - Say what the change does. "Code review fixes" tells a later reader nothing.
 - Aim for 72 characters, with no period at the end.

@@ -21,6 +21,6 @@ for these, in this order.
 - For each finding, give the steps that trigger it and what the user would see.
 - Check findings on older commits against the latest one before reporting them.
 - Ask for a test when you can name the bug it would catch.
-- Skip what CI already checks: the build, the test suite, Xcode project membership and
-  the changelog entry.
+- Skip what CI already checks: the package build, the test suite, Xcode project
+  membership and the changelog entry. CI does not build the Xcode project itself.
 - Leave dated records in `DuckSort/docs/superpowers/` and `DuckSort/docs/security/` alone.
