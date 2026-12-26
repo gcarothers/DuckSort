@@ -445,6 +445,8 @@ final class PhotoLibraryViewModel: ObservableObject {
     @Published private var dismissedSuggestions: Set<DismissedSuggestionKey> = []
     
     private var settlePreloadTask: Task<Void, Never>?
+    private var activeVisionSuggestionTask: Task<Void, Never>?
+    private var activeVisionSuggestionPhotoID: UUID?
 
     /// Large image viewer state
     @Published var focusedPhotoIndex: Int = 0 {
@@ -3068,13 +3070,25 @@ final class PhotoLibraryViewModel: ObservableObject {
     func suggestedTags(for photoSet: PhotoSet) -> [AutoTagSuggestion] {
         guard UserPreferences.shared.autoTaggingEnabled else { return [] }
         
-        // Trigger background Vision ML classification if not already cached
-        if visionSuggestionsCache[photoSet.id] == nil, let previewURL = photoSet.preferredPreviewURL {
-            Task { @MainActor in
-                if self.visionSuggestionsCache[photoSet.id] == nil {
-                    let mlSuggestions = await AutoTagEngine.shared.visionSuggestions(for: previewURL)
-                    self.visionSuggestionsCache[photoSet.id] = mlSuggestions
+        // Trigger background Vision ML classification once arrow-key scrubbing settles,
+        // cancelling skipped frames so the photo you stop on classifies immediately.
+        if visionSuggestionsCache[photoSet.id] == nil,
+           activeVisionSuggestionPhotoID != photoSet.id,
+           let previewURL = photoSet.preferredPreviewURL {
+            let targetID = photoSet.id
+            activeVisionSuggestionTask?.cancel()
+            activeVisionSuggestionPhotoID = targetID
+            activeVisionSuggestionTask = Task { @MainActor [weak self] in
+                defer {
+                    if self?.activeVisionSuggestionPhotoID == targetID {
+                        self?.activeVisionSuggestionPhotoID = nil
+                    }
                 }
+                try? await Task.sleep(for: .milliseconds(95))
+                guard !Task.isCancelled, let self, self.visionSuggestionsCache[targetID] == nil else { return }
+                let mlSuggestions = await AutoTagEngine.shared.visionSuggestions(for: previewURL)
+                guard !Task.isCancelled else { return }
+                self.visionSuggestionsCache[targetID] = mlSuggestions
             }
         }
 

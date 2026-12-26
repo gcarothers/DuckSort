@@ -19,36 +19,34 @@ struct AutoTagSuggestionsView: View {
     }
 
     var body: some View {
-        Group {
-            if !suggestions.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Space.s12) {
-                    VStack(alignment: .leading, spacing: Theme.Space.s8) {
-                        HStack(spacing: Theme.Space.s6) {
-                            Image(systemName: "brain.head.profile")
-                                .foregroundStyle(Theme.Color.accent)
-                                .font(.system(size: 11, weight: .semibold))
+        if !suggestions.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.s8) {
+                HStack(spacing: Theme.Space.s6) {
+                    Image(systemName: "brain.head.profile")
+                        .foregroundStyle(Theme.Color.accent)
+                        .font(.system(size: 11, weight: .semibold))
 
-                            Text("AI VISION MACHINE LEARNING")
-                                .font(Theme.Font.caption)
-                                .fontWeight(.bold)
-                                .foregroundStyle(Theme.Color.textTertiary)
+                    Text("AI VISION MACHINE LEARNING")
+                        .font(Theme.Font.caption)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Theme.Color.textTertiary)
 
-                            Spacer()
+                    Spacer()
 
-                            Text("\(suggestions.count)")
-                                .font(Theme.Font.badgeTiny)
-                                .foregroundStyle(Theme.Color.textInverse)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Theme.Color.accent, in: Capsule())
-                        }
+                    Text("\(suggestions.count)")
+                        .font(Theme.Font.badgeTiny)
+                        .foregroundStyle(Theme.Color.textInverse)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.Color.accent, in: Capsule())
+                }
 
-                        ForEach(suggestions) { suggestion in
-                            AutoTagSuggestionCard(viewModel: viewModel, suggestion: suggestion)
-                        }
-                    }
+                ForEach(suggestions) { suggestion in
+                    AutoTagSuggestionCard(viewModel: viewModel, suggestion: suggestion)
                 }
             }
+
+            Divider()
         }
     }
 }

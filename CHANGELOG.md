@@ -382,6 +382,18 @@ Code-review hardening and polish release on top of `v2.2.4` — strengthening RA
 
 ---
 
+## [v2.2.6] — 2026-12-26
+
+Inspector UI polish, faster settled AI Vision suggestions during rapid arrow-key scrubbing, and strict macOS 27.0+ runtime enforcement.
+
+### ✨ Improvements & Fixes
+
+- **Clean Inspector Dividers:** Removed double divider lines and empty gaps in the Large Viewer Inspector when `AI Vision Machine Learning` or `Caption` sections have nothing to show yet.
+- **Instant Settled Vision ML:** Cancels skipped-photo Vision ML jobs while holding arrow keys so the photo you stop on classifies immediately instead of waiting behind intermediate frames.
+- **Strict macOS 27.0+ Enforcement:** Added an explicit macOS 27.0+ runtime check on launch alongside `LSMinimumSystemVersion = 27.0`.
+
+---
+
 ### How to Upgrade
 
 1. Open **DuckSort → Check for Updates…** (or **Settings → Updates → Check for Updates**), or download directly from [GitHub Releases](https://github.com/Duckwithkeys/DuckSort/releases).

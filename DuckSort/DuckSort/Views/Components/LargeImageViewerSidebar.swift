@@ -319,14 +319,12 @@ struct LargeImageViewerSidebar: View {
                     // Section 2.6: Caption / Description
                     if let photo = viewModel.currentFocusedPhotoSet {
                         CaptionEditorView(viewModel: viewModel, photoSet: photo)
+                        Divider()
                     }
 
-                    Divider()
-
                     // Section 2.7: Auto-tag suggestions (machine learning)
+                    // Renders its own trailing Divider() only when suggestions are non-empty.
                     AutoTagSuggestionsView(viewModel: viewModel)
-
-                    Divider()
 
                     // Section 3: Advanced EXIF (toggle-gated by menu bar)
                     if preferences.showAdvancedEXIF {
